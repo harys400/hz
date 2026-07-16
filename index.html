@@ -1,0 +1,1847 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Flappy Odyssey Premium v3.4 - FX Edition</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            margin: 0;
+            padding: 0;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #030307;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: 480px;
+            max-height: 850px;
+            aspect-ratio: 480 / 850;
+            box-shadow: 0 0 35px rgba(255, 0, 127, 0.15);
+            border: 2px solid #14142b;
+            background: #000;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas" width="480" height="850"></canvas>
+</div>
+
+<script>
+// ==========================================
+// 1. CONFIGURATION ET DONNÉES DE JEU
+// ==========================================
+const CONFIG = {
+    BASE_SPEED: 190, 
+    GRAVITY: 1100,    
+    JUMP_FORCE: -360,
+    PIPE_WIDTH: 76,
+    PIPE_GAP: 165,       
+    SPAWN_INTERVAL: 1.9, 
+    GROUND_HEIGHT: 110,
+    XP_PER_POINT: 15,
+    XP_PER_COIN: 5
+};
+
+const WORLDS = {
+    cyberpunk: {
+        name: "Neo Tokyo",
+        bgColor: ["#090014", "#15002a", "#2b0054"],
+        groundColor: "#0f001e",
+        neonColor: "#ff007f",
+        weather: "rain",
+        unlockedAtScore: 0
+    },
+    wasteland: {
+        name: "Désert Toxique",
+        bgColor: ["#140b00", "#2b1a00", "#402600"],
+        groundColor: "#1e1100",
+        neonColor: "#ffaa00",
+        weather: "sandstorm",
+        unlockedAtScore: 15
+    },
+    space: {
+        name: "Abysse Cosmique",
+        bgColor: ["#010105", "#030310", "#070724"],
+        groundColor: "#02020b",
+        neonColor: "#00ffff",
+        weather: "stars", 
+        unlockedAtScore: 30
+    }
+};
+
+const SKINS = {
+    classic: { 
+        name: 'Classique', 
+        color: '#FAD02C', 
+        wingColor: '#FFF275', 
+        trailColor: 'rgba(250, 208, 44, 0.35)', 
+        particleColor: '#FAD02C',
+        price: 0, 
+        ability: 'Aucun', 
+        unlockScore: 0 
+    },
+    shinobi: { 
+        name: 'Shinobi', 
+        color: '#1a202c', 
+        wingColor: '#4a5568', 
+        trailColor: 'rgba(113, 128, 150, 0.25)', 
+        particleColor: '#718096',
+        price: 50, 
+        ability: 'Aimant +15%', 
+        unlockScore: 15 
+    },
+    phoenix: { 
+        name: 'Phénix', 
+        color: '#E74C3C', 
+        wingColor: '#F39C12', 
+        trailColor: 'rgba(231, 76, 60, 0.45)', 
+        particleColor: '#E74C3C',
+        price: 120, 
+        ability: 'Bouclier Init.', 
+        unlockScore: 30 
+    }
+};
+
+const ACHIEVEMENTS = [
+    { id: 'first_steps', name: 'Premier Vol', desc: 'Atteindre un score de 5', target: 5, type: 'score' },
+    { id: 'coin_hoarder', name: 'Avare', desc: 'Collecter 50 pièces au total', target: 50, type: 'coins' },
+    { id: 'world_traveler', name: 'Explorateur', desc: 'Débloquer le Désert Toxique (Score 15)', target: 15, type: 'score' }
+];
+
+const DEFAULT_SAVE = {
+    highScore: 0,
+    coins: 0,
+    xp: 0,
+    level: 1,
+    activeSkin: 'classic',
+    unlockedSkins: ['classic'],
+    unlockedAchievements: [],
+    stats: {
+        totalCoins: 0,
+        totalDeaths: 0
+    }
+};
+
+// ==========================================
+// 2. ÉVÉNEMENTS
+// ==========================================
+class EventBus {
+    constructor() { this.listeners = {}; }
+    on(event, callback) {
+        if (!this.listeners[event]) this.listeners[event] = [];
+        this.listeners[event].push(callback);
+    }
+    emit(event, data) {
+        if (!this.listeners[event]) return;
+        this.listeners[event].forEach(cb => {
+            try { cb(data); } catch (e) { console.error("EventBus Error: ", e); }
+        });
+    }
+}
+const Events = new EventBus();
+
+// ==========================================
+// 3. SYSTÈME DE SAUVEGARDE (SOURCE UNIQUE)
+// ==========================================
+class SaveManager {
+    static load() {
+        try {
+            const raw = localStorage.getItem("flappy_premium_save_v3.4");
+            if (!raw) return JSON.parse(JSON.stringify(DEFAULT_SAVE));
+            return this.deepMerge(JSON.parse(JSON.stringify(DEFAULT_SAVE)), JSON.parse(raw));
+        } catch (e) {
+            return JSON.parse(JSON.stringify(DEFAULT_SAVE));
+        }
+    }
+
+    static save(data) {
+        try {
+            localStorage.setItem("flappy_premium_save_v3.4", JSON.stringify(data));
+        } catch (e) {
+            console.error("Impossible d'écrire la sauvegarde : ", e);
+        }
+    }
+
+    static deepMerge(target, source) {
+        const output = { ...target };
+        for (const key in source) {
+            if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
+                output[key] = this.deepMerge(target[key] || {}, source[key]);
+            } else {
+                output[key] = source[key];
+            }
+        }
+        return output;
+    }
+}
+
+// ==========================================
+// 4. AUDIO SYSTEM (WEB AUDIO SCHEDULER)
+// ==========================================
+class AudioSystem {
+    constructor() {
+        this.ctx = null;
+        this.masterVolume = 0.40;
+        this.audioInitialized = false;
+        
+        this.nextNoteTime = 0.0;
+        this.noteIndex = 0;
+        this.scheduleAheadTime = 0.1; 
+        this.lookahead = 25.0; 
+        this.schedulerTimer = null;
+    }
+
+    init() {
+        if (this.audioInitialized) return;
+        try {
+            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            this.audioInitialized = true;
+        } catch (e) {
+            console.warn("Web Audio API indisponible.");
+        }
+    }
+
+    playScore() {
+        this.init();
+        if (!this.ctx || this.ctx.state === 'suspended') return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.type = "square";
+        osc.frequency.setValueAtTime(620, this.ctx.currentTime);
+        osc.frequency.setValueAtTime(930, this.ctx.currentTime + 0.05);
+        gain.gain.setValueAtTime(0.05 * this.masterVolume, this.ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.12);
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.12);
+    }
+
+    playJump() {
+        this.init();
+        if (!this.ctx || this.ctx.state === 'suspended') return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(290, this.ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(650, this.ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.08 * this.masterVolume, this.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.08);
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.08);
+    }
+
+    playCoin() {
+        this.init();
+        if (!this.ctx || this.ctx.state === 'suspended') return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(980, this.ctx.currentTime);
+        osc.frequency.setValueAtTime(1450, this.ctx.currentTime + 0.06);
+        gain.gain.setValueAtTime(0.05 * this.masterVolume, this.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.16);
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.16);
+    }
+
+    playHit() {
+        this.init();
+        if (!this.ctx || this.ctx.state === 'suspended') return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(140, this.ctx.currentTime);
+        osc.frequency.linearRampToValueAtTime(8, this.ctx.currentTime + 0.35);
+        gain.gain.setValueAtTime(0.18 * this.masterVolume, this.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.35);
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.35);
+    }
+
+    playLevelUp() {
+        this.init();
+        if (!this.ctx || this.ctx.state === 'suspended') return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(440, this.ctx.currentTime);
+        osc.frequency.setValueAtTime(554, this.ctx.currentTime + 0.07);
+        osc.frequency.setValueAtTime(659, this.ctx.currentTime + 0.14);
+        osc.frequency.setValueAtTime(880, this.ctx.currentTime + 0.21);
+        gain.gain.setValueAtTime(0.04 * this.masterVolume, this.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.001, this.ctx.currentTime + 0.45);
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.45);
+    }
+
+    scheduler() {
+        if (!this.ctx || this.ctx.state === 'suspended') return;
+        while (this.nextNoteTime < this.ctx.currentTime + this.scheduleAheadTime) {
+            this.scheduleNote(this.noteIndex, this.nextNoteTime);
+            this.advanceNote();
+        }
+    }
+
+    scheduleNote(index, time) {
+        const scale = [130.81, 146.83, 164.81, 196.00]; 
+        const freq = scale[index % scale.length];
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, time);
+        gain.gain.setValueAtTime(0.010 * this.masterVolume, time);
+        gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.85);
+        osc.start(time);
+        osc.stop(time + 0.90);
+    }
+
+    advanceNote() {
+        const secondsPerBeat = 0.85; 
+        this.nextNoteTime += secondsPerBeat;
+        this.noteIndex++;
+    }
+
+    startMusic() {
+        this.init();
+        if (!this.ctx || this.schedulerTimer) return;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        this.nextNoteTime = this.ctx.currentTime;
+        this.schedulerTimer = setInterval(() => this.scheduler(), this.lookahead);
+    }
+
+    stopMusic() {
+        if (this.schedulerTimer) {
+            clearInterval(this.schedulerTimer);
+            this.schedulerTimer = null;
+        }
+    }
+}
+
+// ==========================================
+// 5. ENGINES DE POOLING STRICT EN O(1)
+// ==========================================
+class ParticlePool {
+    constructor(maxSize = 350) {
+        this.maxSize = maxSize;
+        this.pool = new Array(maxSize);
+        this.active = [];
+        this.available = [];
+
+        for (let i = 0; i < maxSize; i++) {
+            this.pool[i] = {
+                id: i, x: 0, y: 0, vx: 0, vy: 0,
+                color: '#fff', size: 0, maxSize: 0, life: 0, maxLife: 0, decay: 0,
+                type: 'normal', angle: 0, spin: 0
+            };
+            this.available.push(i);
+        }
+    }
+
+    spawn(x, y, vx, vy, color, size, life, decay, type = 'normal', spin = 0) {
+        if (this.available.length === 0) {
+            const oldestId = this.active.shift();
+            if (oldestId !== undefined) this.available.push(oldestId);
+            else return;
+        }
+
+        const id = this.available.pop();
+        const p = this.pool[id];
+        p.x = x; p.y = y; p.vx = vx; p.vy = vy;
+        p.color = color; p.size = size; p.maxSize = size; p.life = life; p.maxLife = life; p.decay = decay;
+        p.type = type; p.angle = Math.random() * Math.PI * 2; p.spin = spin;
+        this.active.push(id);
+    }
+
+    update(dt) {
+        for (let i = this.active.length - 1; i >= 0; i--) {
+            const id = this.active[i];
+            const p = this.pool[id];
+
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.life -= p.decay * dt;
+            p.angle += p.spin * dt;
+
+            if (p.type === 'gravity') {
+                p.vy += 420 * dt;
+            } else if (p.type === 'ember') {
+                p.vy -= 120 * dt; // Les braises montent
+            }
+
+            if (p.life <= 0) {
+                const lastIdx = this.active.length - 1;
+                this.active[i] = this.active[lastIdx];
+                this.active.pop();
+                this.available.push(id);
+            }
+        }
+    }
+
+    clear() {
+        this.active = [];
+        this.available = [];
+        for (let i = 0; i < this.maxSize; i++) {
+            this.available.push(i);
+        }
+    }
+}
+
+class WeatherPool {
+    constructor(maxSize = 80) {
+        this.maxSize = maxSize;
+        this.pool = new Array(maxSize);
+        this.active = [];
+        this.available = [];
+
+        for (let i = 0; i < maxSize; i++) {
+            this.pool[i] = { id: i, x: 0, y: 0, vx: 0, vy: 0, length: 0 };
+            this.available.push(i);
+        }
+    }
+
+    spawn(x, y, vx, vy, length) {
+        if (this.available.length === 0) return;
+        const id = this.available.pop();
+        const wp = this.pool[id];
+        wp.x = x; wp.y = y; wp.vx = vx; wp.vy = vy; wp.length = length;
+        this.active.push(id);
+    }
+
+    update(dt, canvasWidth, canvasHeight) {
+        for (let i = this.active.length - 1; i >= 0; i--) {
+            const id = this.active[i];
+            const wp = this.pool[id];
+
+            wp.x += wp.vx * dt;
+            wp.y += wp.vy * dt;
+
+            if (wp.y > canvasHeight || wp.x < -40 || wp.x > canvasWidth + 40) {
+                const lastIdx = this.active.length - 1;
+                this.active[i] = this.active[lastIdx];
+                this.active.pop();
+                this.available.push(id);
+            }
+        }
+    }
+}
+
+// ==========================================
+// 6. ENGINES DE FLUX DE RENDU & EFFETS (FXENGINE)
+// ==========================================
+class FXEngine {
+    constructor() {
+        this.flashTimer = 0;
+        this.timeDilationTimer = 0;
+        this.speedLines = [];
+        this.maxSpeedLines = 15;
+    }
+
+    triggerFlash() {
+        this.flashTimer = 0.08; // Flash blanc de 80ms
+    }
+
+    triggerSlowMo() {
+        this.timeDilationTimer = 0.15; // Ralentissement de 150ms
+    }
+
+    update(dt, score, isPlaying, canvasWidth, canvasHeight) {
+        if (this.flashTimer > 0) this.flashTimer -= dt;
+        if (this.timeDilationTimer > 0) this.timeDilationTimer -= dt;
+
+        // Gestion des lignes de vitesse (Speed lines) en mode jeu
+        if (isPlaying && score >= 10) {
+            const targetCount = Math.min(this.maxSpeedLines, Math.floor((score - 10) / 2) + 2);
+            while (this.speedLines.length < targetCount) {
+                this.speedLines.push({
+                    x: canvasWidth + Math.random() * 100,
+                    y: Math.random() * (canvasHeight - CONFIG.GROUND_HEIGHT - 60) + 30,
+                    length: Math.random() * 60 + 40,
+                    speed: Math.random() * 500 + 700
+                });
+            }
+        }
+
+        for (let i = this.speedLines.length - 1; i >= 0; i--) {
+            const sl = this.speedLines[i];
+            sl.x -= sl.speed * dt;
+            if (sl.x + sl.length < 0) {
+                this.speedLines.splice(i, 1);
+            }
+        }
+    }
+
+    drawSpeedLines(ctx) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+        ctx.lineWidth = 1.5;
+        this.speedLines.forEach(sl => {
+            ctx.beginPath();
+            ctx.moveTo(sl.x, sl.y);
+            ctx.lineTo(sl.x + sl.length, sl.y);
+            ctx.stroke();
+        });
+        ctx.restore();
+    }
+
+    drawShadow(ctx, player) {
+        // Ombre dynamique sous le joueur pour de la profondeur
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = '#000';
+        ctx.beginPath();
+        // L'ombre s'écrase légèrement si l'oiseau descend
+        const widthMod = Math.abs(player.velocity) * 0.015;
+        ctx.ellipse(player.x, player.y + 26, 17 - widthMod, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    drawScreenFlash(ctx, canvasWidth, canvasHeight) {
+        if (this.flashTimer > 0) {
+            ctx.save();
+            ctx.fillStyle = `rgba(255, 255, 255, ${this.flashTimer / 0.08})`;
+            ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+            ctx.restore();
+        }
+    }
+}
+
+// ==========================================
+// 7. ENTITIES (ENTITÉS JOUABLES AVEC RENDU PREMIUM)
+// ==========================================
+class Player {
+    constructor() {
+        this.x = 110;
+        this.y = 280;
+        this.radius = 16;
+        this.velocity = 0;
+        this.angle = 0;
+        this.activeSkin = 'classic';
+        
+        this.shieldActive = false;
+        this.shieldDuration = 0;
+        this.magnetActive = false;
+        this.magnetDuration = 0;
+
+        // Animations des ailes
+        this.wingFlapTime = 0;
+        this.wingScaleY = 1.0;
+    }
+
+    reset() {
+        this.y = 280;
+        this.velocity = 0;
+        this.angle = 0;
+        this.shieldActive = false;
+        this.magnetActive = false;
+        this.shieldDuration = 0;
+        this.magnetDuration = 0;
+        this.wingFlapTime = 0;
+        this.wingScaleY = 1.0;
+    }
+
+    jump(particles) {
+        this.velocity = CONFIG.JUMP_FORCE;
+        // Poussière de jump dynamique selon le skin
+        this.spawnSkinParticles(particles, 12);
+    }
+
+    activateShield(duration) {
+        this.shieldActive = true;
+        this.shieldDuration = duration;
+    }
+
+    consumeShield() {
+        if (this.shieldActive) {
+            this.shieldActive = false;
+            this.shieldDuration = 0;
+            return true;
+        }
+        return false;
+    }
+
+    activateMagnet(duration) {
+        this.magnetActive = true;
+        this.magnetDuration = duration;
+    }
+
+    spawnSkinParticles(particles, count) {
+        const skin = SKINS[this.activeSkin];
+        for (let i = 0; i < count; i++) {
+            const angle = Math.PI + (Math.random() - 0.5) * 0.9; // Propulsé vers l'arrière
+            const force = Math.random() * 110 + 60;
+            const vx = Math.cos(angle) * force;
+            const vy = Math.sin(angle) * force;
+
+            let color = skin.particleColor;
+            let type = 'normal';
+            let spin = (Math.random() - 0.5) * 6;
+
+            if (this.activeSkin === 'classic') {
+                color = Math.random() < 0.5 ? '#FAD02C' : '#FFF275';
+            } else if (this.activeSkin === 'shinobi') {
+                color = Math.random() < 0.6 ? '#2c3e50' : '#7f8c8d';
+            } else if (this.activeSkin === 'phoenix') {
+                color = Math.random() < 0.6 ? '#e74c3c' : '#f39c12';
+                type = 'ember';
+            }
+
+            particles.spawn(
+                this.x - 12, this.y, 
+                vx, vy, 
+                color, 
+                Math.random() * 3 + 1.5, // Particules plus petites et variées
+                Math.random() * 0.4 + 0.5, 
+                1.9, 
+                type,
+                spin
+            );
+        }
+    }
+
+    update(dt, particles) {
+        this.velocity += CONFIG.GRAVITY * dt;
+        this.y += this.velocity * dt;
+        
+        // Sensation de vitesse : inclinaison plus organique
+        this.angle = Math.min(Math.max(this.velocity * 0.0022, -0.65), 0.85);
+
+        if (this.y - this.radius <= 0) {
+            this.y = this.radius;
+            this.velocity = 0;
+        }
+
+        if (this.shieldActive) {
+            this.shieldDuration -= dt;
+            if (this.shieldDuration <= 0) this.shieldActive = false;
+        }
+
+        if (this.magnetActive) {
+            this.magnetDuration -= dt;
+            if (this.magnetDuration <= 0) this.magnetActive = false;
+        }
+
+        // Battement des ailes accéléré par la vitesse
+        const speedFactor = Math.max(1.0, Math.abs(this.velocity) * 0.003);
+        this.wingFlapTime += dt * 26 * speedFactor;
+        this.wingScaleY = Math.sin(this.wingFlapTime);
+
+        // Déformation d'ascension/descente (Stretch/Squash)
+        this.stretchX = 1.0 + Math.abs(this.velocity) * 0.0003;
+        this.stretchY = 1.0 - Math.abs(this.velocity) * 0.0003;
+
+        // Traînée du skin continue
+        if (Math.random() < 0.42) {
+            particles.spawn(
+                this.x - 12, this.y + (Math.random() - 0.5) * 8, 
+                -150 - Math.random() * 60, (Math.random() - 0.5) * 35, 
+                SKINS[this.activeSkin].trailColor, Math.random() * 3 + 1, 0.7, 1.8
+            );
+        }
+    }
+
+    draw(ctx) {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.angle);
+        ctx.scale(this.stretchX, this.stretchY);
+
+        const skin = SKINS[this.activeSkin];
+
+        // 1. AILE ARRIÈRE (Back wing) - Rendu en premier sous le corps
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.15)'; // Ombrage de profondeur
+        ctx.fillRect(-14, -4, 12, 8); // Masquage
+        ctx.fillStyle = skin.wingColor;
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        // Battement inversé et plus discret
+        let flapBack = this.wingScaleY * 4.5;
+        ctx.ellipse(-12, -4, 7, Math.abs(5 + flapBack), Math.PI / 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. CORPS DE L'OISEAU
+        ctx.fillStyle = skin.color;
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // ŒIL
+        ctx.fillStyle = '#FFF';
+        ctx.beginPath();
+        ctx.arc(5, -3, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#000';
+        ctx.beginPath();
+        ctx.arc(7, -3, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // BEC
+        ctx.fillStyle = '#FF7700';
+        ctx.beginPath();
+        ctx.moveTo(9, -1);
+        ctx.lineTo(18, 2);
+        ctx.lineTo(9, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 3. AILE AVANT (Front wing) - Rendu par-dessus
+        ctx.save();
+        ctx.fillStyle = skin.wingColor;
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        let flapFront = this.wingScaleY * 6;
+        ctx.ellipse(-6, 2, 9, Math.abs(6 + flapFront), Math.PI / 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        
+        // Reflet brillant sur l'aile avant
+        ctx.fillStyle = 'rgba(255,255,255,0.25)';
+        ctx.beginPath();
+        ctx.ellipse(-6, 2, 5, Math.abs(3 + flapFront * 0.5), Math.PI / 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore(); // Fin stretch/squash/rotation
+
+        // EFFETS DE CAPACITÉS ACTIVES (Glows)
+        if (this.shieldActive) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.strokeStyle = 'rgba(0, 255, 255, 0.7)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius + 8, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        if (this.magnetActive) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.strokeStyle = 'rgba(255, 0, 255, 0.5)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius + 12, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+}
+
+class Pipe {
+    constructor(canvasWidth, canvasHeight, type = 'normal') {
+        this.x = canvasWidth;
+        this.width = CONFIG.PIPE_WIDTH;
+        this.type = type;
+        this.passed = false;
+
+        const minH = 100;
+        const maxH = canvasHeight - CONFIG.GROUND_HEIGHT - CONFIG.PIPE_GAP - minH;
+        this.topHeight = Math.floor(Math.random() * (maxH - minH + 1)) + minH;
+        this.bottomY = this.topHeight + CONFIG.PIPE_GAP;
+        this.bottomHeight = canvasHeight - CONFIG.GROUND_HEIGHT - this.bottomY;
+
+        this.initialTopHeight = this.topHeight;
+        this.moveDir = Math.random() < 0.5 ? 1 : -1;
+        this.moveSpeed = 50;
+        this.amplitude = 50;
+    }
+
+    update(speed, dt, canvasHeight) {
+        this.x -= speed * dt;
+
+        if (this.type === 'moving') {
+            this.topHeight += this.moveDir * this.moveSpeed * dt;
+            if (Math.abs(this.topHeight - this.initialTopHeight) > this.amplitude) {
+                this.moveDir *= -1;
+            }
+            this.bottomY = this.topHeight + CONFIG.PIPE_GAP;
+            this.bottomHeight = canvasHeight - CONFIG.GROUND_HEIGHT - this.bottomY;
+        }
+    }
+
+    checkCollision(player) {
+        if (this.checkCircleBoxCollision(player.x, player.y, player.radius, this.x, 0, this.width, this.topHeight)) return true;
+        if (this.checkCircleBoxCollision(player.x, player.y, player.radius, this.x, this.bottomY, this.width, this.bottomHeight)) return true;
+        return false;
+    }
+
+    checkCircleBoxCollision(cx, cy, r, rx, ry, rw, rh) {
+        let closestX = Math.max(rx, Math.min(cx, rx + rw));
+        let closestY = Math.max(ry, Math.min(cy, ry + rh));
+        let distanceX = cx - closestX;
+        let distanceY = cy - closestY;
+        return (distanceX * distanceX + distanceY * distanceY) < (r * r);
+    }
+
+    draw(ctx, neonColor) {
+        ctx.save();
+        ctx.shadowColor = neonColor;
+        ctx.shadowBlur = 6;
+        
+        let grad = ctx.createLinearGradient(this.x, 0, this.x + this.width, 0);
+        grad.addColorStop(0, '#111622');
+        grad.addColorStop(0.5, '#1d2636');
+        grad.addColorStop(1, '#111622');
+
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = neonColor;
+        ctx.lineWidth = 3;
+
+        ctx.fillRect(this.x, 0, this.width, this.topHeight);
+        ctx.strokeRect(this.x, -5, this.width, this.topHeight + 5);
+        ctx.fillRect(this.x - 3, this.topHeight - 20, this.width + 6, 20);
+        ctx.strokeRect(this.x - 3, this.topHeight - 20, this.width + 6, 20);
+
+        ctx.fillRect(this.x, this.bottomY, this.width, this.bottomHeight);
+        ctx.strokeRect(this.x, this.bottomY, this.width, this.bottomHeight + 5);
+        ctx.fillRect(this.x - 3, this.bottomY, this.width + 6, 20);
+        ctx.strokeRect(this.x - 3, this.bottomY, this.width + 6, 20);
+
+        ctx.restore();
+    }
+}
+
+class Coin {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.radius = 9;
+        this.collected = false;
+        this.pulse = 0;
+    }
+
+    update(speed, player, dt) {
+        this.pulse += dt * 5;
+
+        if (player.magnetActive) {
+            let limitRange = player.activeSkin === 'shinobi' ? 170 : 140; 
+            const dist = Math.hypot(player.x - this.x, player.y - this.y);
+            if (dist < limitRange) {
+                this.x += (player.x - this.x) * 8.5 * dt;
+                this.y += (player.y - this.y) * 8.5 * dt;
+                return;
+            }
+        }
+        this.x -= speed * dt;
+    }
+
+    checkCollision(player) {
+        return Math.hypot(player.x - this.x, player.y - this.y) < player.radius + this.radius;
+    }
+
+    draw(ctx) {
+        if (this.collected) return;
+        ctx.save();
+        ctx.shadowColor = '#00ffff';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = '#00ffff';
+        let sizeMod = Math.sin(this.pulse) * 1.5;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius + sizeMod, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+class PowerUp {
+    constructor(x, y, type) {
+        this.x = x;
+        this.y = y;
+        this.type = type; 
+        this.radius = 11;
+        this.collected = false;
+        this.angle = 0;
+    }
+
+    update(speed, dt) {
+        this.x -= speed * dt;
+        this.angle += dt * 3;
+    }
+
+    checkCollision(player) {
+        return Math.hypot(player.x - this.x, player.y - this.y) < player.radius + this.radius;
+    }
+
+    draw(ctx) {
+        if (this.collected) return;
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.angle);
+
+        ctx.shadowColor = this.type === 'shield' ? '#00ffff' : '#ff00ff';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = this.type === 'shield' ? '#00ffff' : '#ff00ff';
+
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+            let px = Math.cos(i * Math.PI / 3) * this.radius;
+            let py = Math.sin(i * Math.PI / 3) * this.radius;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.rotate(-this.angle);
+        ctx.fillStyle = '#FFF';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.type === 'shield' ? '🛡' : '🧲', 0, 0);
+
+        ctx.restore();
+    }
+}
+
+// ==========================================
+// 8. RENDERER (DESSIN DE L'ENVIRONNEMENT)
+// ==========================================
+class Renderer {
+    constructor(canvas, ctx) {
+        this.canvas = canvas;
+        this.ctx = ctx;
+        this.wPool = new WeatherPool(100);
+        this.stars = [];
+
+        for (let i = 0; i < 40; i++) {
+            this.stars.push({
+                x: Math.random() * this.canvas.width,
+                y: Math.random() * this.canvas.height,
+                size: Math.random() * 2 + 0.5,
+                alpha: Math.random(),
+                speed: Math.random() * 1.5 + 0.5
+            });
+        }
+    }
+
+    drawBackground(world) {
+        let grad = this.ctx.createLinearGradient(0, 0, 0, this.canvas.height);
+        grad.addColorStop(0, world.bgColor[0]);
+        grad.addColorStop(0.5, world.bgColor[1]);
+        grad.addColorStop(1, world.bgColor[2]);
+        this.ctx.fillStyle = grad;
+        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+
+    updateWeather(type, dt) {
+        if (type === 'stars') {
+            this.stars.forEach(s => {
+                s.alpha += s.speed * dt * 0.8;
+                if (s.alpha > 1.0 || s.alpha < 0.1) s.speed *= -1;
+            });
+            return;
+        }
+
+        if (type === 'rain' && this.wPool.active.length < 65) {
+            this.wPool.spawn(
+                Math.random() * this.canvas.width,
+                -15,
+                -120,
+                Math.random() * 250 + 400,
+                Math.random() * 10 + 8
+            );
+        } else if (type === 'sandstorm' && this.wPool.active.length < 45) {
+            this.wPool.spawn(
+                this.canvas.width + 15,
+                Math.random() * this.canvas.height,
+                -300 - Math.random() * 100,
+                (Math.random() - 0.2) * 35,
+                Math.random() * 8 + 5
+            );
+        }
+
+        this.wPool.update(dt, this.canvas.width, this.canvas.height);
+    }
+
+    drawWeather(type) {
+        this.ctx.save();
+        if (type === 'stars') {
+            this.stars.forEach(s => {
+                this.ctx.fillStyle = `rgba(255, 255, 255, ${Math.abs(s.alpha)})`;
+                this.ctx.beginPath();
+                this.ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+                this.ctx.fill();
+            });
+        } else {
+            this.ctx.lineWidth = type === 'rain' ? 1.2 : 1.6;
+            this.ctx.strokeStyle = type === 'rain' ? 'rgba(0, 191, 255, 0.35)' : 'rgba(230, 160, 80, 0.2)';
+
+            const activeIds = this.wPool.active;
+            const len = activeIds.length;
+            for (let i = 0; i < len; i++) {
+                const wp = this.wPool.pool[activeIds[i]];
+                this.ctx.beginPath();
+                this.ctx.moveTo(wp.x, wp.y);
+                if (type === 'rain') {
+                    this.ctx.lineTo(wp.x + (wp.vx * 0.015), wp.y + (wp.vy * 0.015));
+                } else {
+                    this.ctx.lineTo(wp.x - wp.length, wp.y);
+                }
+                this.ctx.stroke();
+            }
+        }
+        this.ctx.restore();
+    }
+}
+
+// ==========================================
+// 9. INTERFACES (MENUS & HUD)
+// ==========================================
+class MenuUI {
+    static drawButton(ctx, x, y, w, h, text, color, active = true) {
+        ctx.save();
+        ctx.fillStyle = active ? color : '#141c28';
+        ctx.shadowColor = active ? color : 'transparent';
+        ctx.shadowBlur = active ? 6 : 0;
+        ctx.beginPath();
+        ctx.roundRect(x - w / 2, y - h / 2, w, h, 10);
+        ctx.fill();
+
+        ctx.fillStyle = active ? '#FFF' : '#475569';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x, y);
+        ctx.restore();
+    }
+
+    static drawStartMenu(ctx, width, height, world, data) {
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = world.neonColor;
+        ctx.shadowColor = world.neonColor;
+        ctx.shadowBlur = 10;
+        ctx.font = 'bold 30px sans-serif';
+        ctx.fillText('ODYSSEY PREMIUM', width / 2, 180);
+        
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '13px sans-serif';
+        ctx.fillText(`NIVEAU : ${data.level} (XP: ${data.xp}/${data.level * 120})`, width / 2, 230);
+        ctx.fillText(`MEILLEUR FLIGHT : ${data.highScore}`, width / 2, 255);
+
+        this.drawButton(ctx, width / 2, 340, 200, 45, 'VOLER', world.neonColor);
+        this.drawButton(ctx, width / 2, 405, 200, 45, 'BOUTIQUE', '#1a2236');
+        this.drawButton(ctx, width / 2, 470, 200, 45, 'GARAGE DES SKINS', '#1a2236');
+        this.drawButton(ctx, width / 2, 535, 200, 45, 'RÉGLAGES ⚙️', '#1a2236');
+    }
+
+    static drawShop(ctx, width, height, data) {
+        ctx.fillStyle = 'rgba(11, 15, 23, 0.96)';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = '#FFF';
+        ctx.font = 'bold 24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('BOUTIQUE', width / 2, 85);
+
+        let yOffset = 180;
+        Object.keys(SKINS).forEach(key => {
+            const skin = SKINS[key];
+            const isUnlocked = data.unlockedSkins.includes(key);
+
+            ctx.fillStyle = '#111827';
+            ctx.beginPath();
+            ctx.roundRect(35, yOffset - 30, width - 70, 60, 8);
+            ctx.fill();
+
+            ctx.fillStyle = skin.color;
+            ctx.beginPath();
+            ctx.arc(65, yOffset, 12, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#FFF';
+            ctx.font = 'bold 14px sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(skin.name, 95, yOffset - 5);
+            ctx.fillStyle = '#6b7280';
+            ctx.font = '11px sans-serif';
+            ctx.fillText(skin.ability, 95, yOffset + 12);
+
+            if (isUnlocked) {
+                this.drawButton(ctx, width - 95, yOffset, 85, 30, 'ACQUIS', '#10b981', false);
+            } else {
+                if (data.highScore < skin.unlockScore) {
+                    this.drawButton(ctx, width - 95, yOffset, 85, 30, `🔒 Score ${skin.unlockScore}`, '#ef4444', false);
+                } else {
+                    this.drawButton(ctx, width - 95, yOffset, 85, 30, `💎 ${skin.price}`, '#f59e0b');
+                }
+            }
+            yOffset += 85;
+        });
+
+        this.drawButton(ctx, width / 2, 600, 200, 45, 'RETOUR', '#374151');
+    }
+
+    static drawCollection(ctx, width, height, data) {
+        ctx.fillStyle = 'rgba(11, 15, 23, 0.96)';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = '#FFF';
+        ctx.font = 'bold 24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('GARAGE DES SKINS', width / 2, 85);
+
+        let yOffset = 180;
+        Object.keys(SKINS).forEach(key => {
+            const skin = SKINS[key];
+            const isUnlocked = data.unlockedSkins.includes(key);
+            const isActive = data.activeSkin === key;
+
+            ctx.fillStyle = isUnlocked ? '#111827' : '#0b0f17';
+            ctx.beginPath();
+            ctx.roundRect(35, yOffset - 30, width - 70, 60, 8);
+            ctx.fill();
+
+            ctx.fillStyle = isUnlocked ? skin.color : '#374151';
+            ctx.beginPath();
+            ctx.arc(65, yOffset, 12, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = isUnlocked ? '#FFF' : '#4b5563';
+            ctx.font = 'bold 14px sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(skin.name, 95, yOffset + 4);
+
+            if (isActive) {
+                this.drawButton(ctx, width - 95, yOffset, 85, 30, 'ACTIF', '#10b981');
+            } else if (isUnlocked) {
+                this.drawButton(ctx, width - 95, yOffset, 85, 30, 'ÉQUIPER', '#2563eb');
+            } else {
+                this.drawButton(ctx, width - 95, yOffset, 85, 30, 'VERROUILLÉ', '#1f2937', false);
+            }
+            yOffset += 85;
+        });
+
+        this.drawButton(ctx, width / 2, 600, 200, 45, 'RETOUR', '#374151');
+    }
+
+    static drawSettings(ctx, width, height, volume) {
+        ctx.fillStyle = 'rgba(11, 15, 23, 0.96)';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = '#FFF';
+        ctx.font = 'bold 24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('RÉGLAGES', width / 2, 120);
+
+        ctx.font = '15px sans-serif';
+        ctx.fillText(`VOLUME AUDIO : ${Math.round(volume * 100)}%`, width / 2, 230);
+
+        this.drawButton(ctx, width / 2, 290, 200, 40, 'MONTER (+)', '#2563eb');
+        this.drawButton(ctx, width / 2, 350, 200, 40, 'BAISSER (-)', '#2563eb');
+
+        this.drawButton(ctx, width / 2, 580, 200, 45, 'RETOUR', '#374151');
+    }
+}
+
+class GameHUD {
+    static draw(ctx, width, score, coins, player) {
+        ctx.save();
+        ctx.fillStyle = '#FFF';
+        ctx.font = 'bold 20px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(`⚡ ${score}`, 24, 45);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#00ffff';
+        ctx.fillText(`💎 ${coins}`, width - 24, 45);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.beginPath();
+        ctx.roundRect(width / 2 - 25, 22, 50, 30, 6);
+        ctx.fill();
+        ctx.fillStyle = '#FFF';
+        ctx.font = '13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('⏸', width / 2, 42);
+
+        let yOffset = 65;
+        if (player.shieldActive) {
+            this.drawBar(ctx, 24, yOffset, "🛡️", player.shieldDuration / 6.0, '#00ffff');
+            yOffset += 22;
+        }
+        if (player.magnetActive) {
+            this.drawBar(ctx, 24, yOffset, "🧲", player.magnetDuration / 8.0, '#ff00ff');
+        }
+        ctx.restore();
+    }
+
+    static drawBar(ctx, x, y, icon, ratio, color) {
+        ctx.fillStyle = '#FFF';
+        ctx.font = '14px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(icon, x, y + 8);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+        ctx.fillRect(x + 22, y, 70, 8);
+        ctx.fillStyle = color;
+        ctx.fillRect(x + 22, y, 70 * Math.max(0, ratio), 8);
+    }
+}
+
+// ==========================================
+// 10. LE MOTEUR DU JEU (SINGLE TRUTH ENGINE)
+// ==========================================
+class Engine {
+    constructor() {
+        this.canvas = document.getElementById('gameCanvas');
+        this.ctx = this.canvas.getContext('2d');
+
+        this.STATES = { START: 0, PLAYING: 1, PAUSED: 2, GAMEOVER: 3, SHOP: 4, COLLECTION: 5, SETTINGS: 6 };
+        this.state = this.STATES.START;
+
+        this.saveData = SaveManager.load();
+
+        this.audio = new AudioSystem();
+        this.particles = new ParticlePool(350);
+        this.fx = new FXEngine(); // LE COEUR DES EFFETS VISUELS v3.4
+        this.player = new Player();
+        this.renderer = new Renderer(this.canvas, this.ctx);
+
+        this.player.activeSkin = this.saveData.activeSkin;
+
+        this.pipes = [];
+        this.coins = [];
+        this.powerups = [];
+
+        this.currentWorldKey = 'cyberpunk';
+        this.currentSpeed = CONFIG.BASE_SPEED;
+        this.spawnTimer = 0;
+        this.saveTimer = 0;
+
+        this._score = 0;
+        this.lastTime = 0;
+        this.groundOffset = 0;
+        this.shakeIntensity = 0;
+
+        this.notificationText = "";
+        this.notificationTimer = 0;
+
+        this.setupEventListeners();
+        this.setupAchievements();
+    }
+
+    get score() { return this._score; }
+    set score(val) {
+        this._score = val;
+        Events.emit('PLAYER_SCORED', this._score);
+    }
+
+    start() {
+        this.lastTime = performance.now();
+        requestAnimationFrame((time) => this.loop(time));
+    }
+
+    setupAchievements() {
+        Events.on('PLAYER_SCORED', (score) => {
+            this.checkAchievement('score', score);
+        });
+
+        Events.on('COIN_PICKED', () => {
+            this.checkAchievement('coins', this.saveData.stats.totalCoins);
+        });
+    }
+
+    checkAchievement(type, currentValue) {
+        let updated = false;
+        ACHIEVEMENTS.forEach(ach => {
+            if (!this.saveData.unlockedAchievements.includes(ach.id)) {
+                if (ach.type === type && currentValue >= ach.target) {
+                    this.saveData.unlockedAchievements.push(ach.id);
+                    this.triggerNotification(`🏆 SUCCÈS : ${ach.name} !`);
+                    this.audio.playLevelUp();
+                    updated = true;
+                }
+            }
+        });
+        if (updated) {
+            SaveManager.save(this.saveData);
+        }
+    }
+
+    addXP(amount) {
+        this.saveData.xp += amount;
+        let xpNeeded = this.saveData.level * 120;
+        let leveledUp = false;
+
+        while (this.saveData.xp >= xpNeeded) {
+            this.saveData.xp -= xpNeeded;
+            this.saveData.level++;
+            xpNeeded = this.saveData.level * 120;
+            leveledUp = true;
+        }
+
+        if (leveledUp) {
+            this.particles.spawn(this.player.x, this.player.y, 0, -80, '#00ffff', 6, 1.3, 1.4, 'gravity');
+            this.audio.playLevelUp();
+            this.triggerNotification(`NIVEAU PILOTE : ${this.saveData.level} !`);
+        }
+        SaveManager.save(this.saveData);
+    }
+
+    checkScoreUnlocks() {
+        let updated = false;
+        Object.keys(SKINS).forEach(key => {
+            if (!this.saveData.unlockedSkins.includes(key) && this.saveData.highScore >= SKINS[key].unlockScore) {
+                this.saveData.unlockedSkins.push(key);
+                this.triggerNotification(`SKIN DÉBLOQUÉ : ${SKINS[key].name} !`);
+                updated = true;
+            }
+        });
+        if (updated) {
+            SaveManager.save(this.saveData);
+        }
+    }
+
+    triggerNotification(text) {
+        this.notificationText = text;
+        this.notificationTimer = 2.2;
+    }
+
+    vibrate(pattern) {
+        if ('vibrate' in navigator) navigator.vibrate(pattern);
+    }
+
+    loop(time) {
+        let dt = (time - this.lastTime) / 1000;
+        if (dt > 0.08) dt = 0.08;
+        this.lastTime = time;
+
+        // Dilatation temporelle (slow-motion sur impact)
+        let effectiveDt = dt;
+        if (this.fx.timeDilationTimer > 0) {
+            effectiveDt = dt * 0.15; // Ralentissement de 85%
+        }
+
+        this.update(effectiveDt);
+        this.draw();
+
+        requestAnimationFrame((t) => this.loop(t));
+    }
+
+    reset() {
+        this.score = 0;
+        this.currentSpeed = CONFIG.BASE_SPEED;
+        this.pipes = [];
+        this.coins = [];
+        this.powerups = [];
+        this.spawnTimer = 0;
+        this.saveTimer = 0;
+        
+        this.player.reset();
+        this.player.activeSkin = this.saveData.activeSkin;
+
+        if (this.player.activeSkin === 'phoenix') {
+            this.player.activateShield(3.5);
+        }
+
+        this.particles.clear();
+        this.currentWorldKey = 'cyberpunk';
+        this.state = this.STATES.PLAYING;
+    }
+
+    update(dt) {
+        if (this.shakeIntensity > 0) this.shakeIntensity -= dt * 35;
+        if (this.notificationTimer > 0) this.notificationTimer -= dt;
+
+        const world = WORLDS[this.currentWorldKey];
+        this.renderer.updateWeather(world.weather, dt);
+        this.fx.update(dt, this.score, this.state === this.STATES.PLAYING, this.canvas.width, this.canvas.height);
+
+        if (this.state === this.STATES.PLAYING) {
+            this.player.update(dt, this.particles);
+            this.particles.update(dt);
+
+            this.groundOffset = (this.groundOffset - this.currentSpeed * dt) % 15;
+
+            this.saveTimer += dt;
+            if (this.saveTimer >= 30) {
+                SaveManager.save(this.saveData);
+                this.saveTimer = 0;
+            }
+
+            // Spawning
+            this.spawnTimer += dt;
+            const dynamicInterval = CONFIG.SPAWN_INTERVAL - Math.min(0.55, (this.score * 0.015));
+            if (this.spawnTimer >= dynamicInterval) {
+                let type = (this.score > 8 && Math.random() < 0.40) ? 'moving' : 'normal';
+                this.pipes.push(new Pipe(this.canvas.width, this.canvas.height, type));
+
+                const roll = Math.random();
+                if (roll < 0.60) {
+                    let lastPipe = this.pipes[this.pipes.length - 1];
+                    this.coins.push(new Coin(
+                        lastPipe.x + CONFIG.PIPE_WIDTH / 2, 
+                        lastPipe.topHeight + CONFIG.PIPE_GAP / 2
+                    ));
+                } else if (roll < 0.72) { 
+                    let lastPipe = this.pipes[this.pipes.length - 1];
+                    let pType = Math.random() < 0.5 ? 'shield' : 'magnet';
+                    this.powerups.push(new PowerUp(
+                        lastPipe.x + CONFIG.PIPE_WIDTH / 2, 
+                        lastPipe.topHeight + CONFIG.PIPE_GAP / 2,
+                        pType
+                    ));
+                }
+                this.spawnTimer = 0;
+            }
+
+            if (this.score >= WORLDS.space.unlockedAtScore) {
+                this.currentWorldKey = 'space';
+            } else if (this.score >= WORLDS.wasteland.unlockedAtScore) {
+                this.currentWorldKey = 'wasteland';
+            }
+
+            // Pipes Update & Collision
+            for (let i = this.pipes.length - 1; i >= 0; i--) {
+                this.pipes[i].update(this.currentSpeed, dt, this.canvas.height);
+
+                if (!this.pipes[i].passed && this.pipes[i].x + CONFIG.PIPE_WIDTH < this.player.x) {
+                    this.pipes[i].passed = true;
+                    this.score++;
+                    this.audio.playScore();
+                    
+                    for (let p = 0; p < 12; p++) {
+                        this.particles.spawn(this.player.x, this.player.y, Math.random() * 90 - 45, Math.random() * 90 - 45, world.neonColor, 3, 0.7, 1.5);
+                    }
+                    this.addXP(CONFIG.XP_PER_POINT);
+                }
+
+                if (this.pipes[i].checkCollision(this.player)) {
+                    if (this.player.consumeShield()) {
+                        for (let p = 0; p < 25; p++) {
+                            this.particles.spawn(this.player.x, this.player.y, Math.random() * 200 - 100, Math.random() * 200 - 100, '#00ffff', 4, 0.8, 1.2);
+                        }
+                        this.vibrate(100);
+                        this.pipes.splice(i, 1);
+                        this.triggerNotification("BOUCLIER CONSOMMÉ !");
+                        continue;
+                    }
+                    this.gameOver();
+                }
+
+                if (this.pipes[i].x + CONFIG.PIPE_WIDTH < 0) {
+                    this.pipes.splice(i, 1);
+                }
+            }
+
+            // Coins
+            for (let i = this.coins.length - 1; i >= 0; i--) {
+                this.coins[i].update(this.currentSpeed, this.player, dt);
+
+                if (this.coins[i].checkCollision(this.player)) {
+                    this.coins[i].collected = true;
+                    
+                    this.saveData.coins++;
+                    this.saveData.stats.totalCoins++;
+
+                    Events.emit('COIN_PICKED');
+
+                    this.addXP(CONFIG.XP_PER_COIN);
+                    this.audio.playCoin();
+                    
+                    for (let p = 0; p < 10; p++) {
+                        this.particles.spawn(this.coins[i].x, this.coins[i].y, Math.random() * 120 - 60, Math.random() * 120 - 60, '#00ffff', 3.5, 0.6, 1.8);
+                    }
+                }
+
+                if (this.coins[i].x + 30 < 0 || this.coins[i].collected) {
+                    this.coins.splice(i, 1);
+                }
+            }
+
+            // Powerups
+            for (let i = this.powerups.length - 1; i >= 0; i--) {
+                this.powerups[i].update(this.currentSpeed, dt);
+
+                if (this.powerups[i].checkCollision(this.player)) {
+                    this.powerups[i].collected = true;
+                    this.audio.playCoin();
+                    this.vibrate(60);
+
+                    if (this.powerups[i].type === 'shield') {
+                        this.player.activateShield(6.0);
+                        this.triggerNotification("BOUCLIER CHARGÉ !");
+                    } else {
+                        this.player.activateMagnet(8.0);
+                        this.triggerNotification("AIMANT ACTIVÉ !");
+                    }
+                }
+
+                if (this.powerups[i].x + 30 < 0 || this.powerups[i].collected) {
+                    this.powerups.splice(i, 1);
+                }
+            }
+
+            if (this.player.y + this.player.radius >= this.canvas.height - CONFIG.GROUND_HEIGHT) {
+                this.gameOver();
+            }
+        } else {
+            // Menu IDLE Animation ultra fluide avec particules d'ambiance de skin
+            if (this.state === this.STATES.START) {
+                this.player.y = 280 + Math.sin(Date.now() * 0.005) * 14;
+                this.player.wingFlapTime += dt * 10;
+                this.player.wingScaleY = Math.sin(this.player.wingFlapTime);
+                this.player.angle = Math.sin(Date.now() * 0.002) * 0.08;
+
+                if (Math.random() < 0.12) {
+                    this.player.spawnSkinParticles(this.particles, 1);
+                }
+            }
+            this.particles.update(dt);
+        }
+    }
+
+    gameOver() {
+        this.audio.playHit();
+        this.vibrate([150, 50, 100]);
+        this.shakeIntensity = 18; // Secousse d'impact boostée
+
+        // Effets visuels d'arcade V3.4
+        this.fx.triggerFlash();
+        this.fx.triggerSlowMo();
+        
+        // Éclatement Premium : fragments d'ailes et de plumes
+        const skin = SKINS[this.player.activeSkin];
+        for (let p = 0; p < 45; p++) {
+            let pColor = (p % 2 === 0) ? skin.color : skin.wingColor;
+            this.particles.spawn(
+                this.player.x, this.player.y, 
+                Math.random() * 260 - 130, Math.random() * 260 - 130, 
+                pColor, 
+                Math.random() * 5 + 2, 
+                1.2, 
+                1.1, 
+                'gravity',
+                (Math.random() - 0.5) * 8
+            );
+        }
+
+        this.state = this.STATES.GAMEOVER;
+        this.saveData.stats.totalDeaths++;
+
+        if (this.score > this.saveData.highScore) {
+            this.saveData.highScore = this.score;
+            this.checkScoreUnlocks();
+        }
+        SaveManager.save(this.saveData);
+    }
+
+    draw() {
+        this.ctx.save();
+        if (this.shakeIntensity > 0) {
+            let dx = (Math.random() - 0.5) * this.shakeIntensity;
+            let dy = (Math.random() - 0.5) * this.shakeIntensity;
+            this.ctx.translate(dx, dy);
+        }
+
+        const world = WORLDS[this.currentWorldKey];
+
+        this.renderer.drawBackground(world);
+        this.renderer.drawWeather(world.weather);
+        this.fx.drawSpeedLines(this.ctx);
+
+        this.pipes.forEach(p => p.draw(this.ctx, world.neonColor));
+        this.coins.forEach(c => c.draw(this.ctx));
+        this.powerups.forEach(pu => pu.draw(this.ctx));
+        
+        // Dessin des particules du pooler
+        this.ctx.save();
+        const activeIds = this.particles.active;
+        const len = activeIds.length;
+        for (let i = 0; i < len; i++) {
+            const p = this.particles.pool[activeIds[i]];
+            this.ctx.save();
+            this.ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+            this.ctx.fillStyle = p.color;
+            this.ctx.translate(p.x, p.y);
+            this.ctx.rotate(p.angle);
+            
+            // Les braises ont un rendu d'étincelles ovales
+            if (p.type === 'ember') {
+                ctx.beginPath();
+                ctx.ellipse(0, 0, p.size, p.size * 0.6, 0, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                this.ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+            }
+            this.ctx.restore();
+        }
+        this.ctx.restore();
+
+        if (this.state !== this.STATES.GAMEOVER) {
+            this.fx.drawShadow(this.ctx, this.player);
+            this.player.draw(this.ctx);
+        }
+
+        this.drawGround(world.groundColor, world.neonColor);
+
+        if (this.state === this.STATES.PLAYING) {
+            GameHUD.draw(this.ctx, this.canvas.width, this.score, this.saveData.coins, this.player);
+        } else if (this.state === this.STATES.START) {
+            MenuUI.drawStartMenu(this.ctx, this.canvas.width, this.canvas.height, world, this.saveData);
+        } else if (this.state === this.STATES.SHOP) {
+            MenuUI.drawShop(this.ctx, this.canvas.width, this.canvas.height, this.saveData);
+        } else if (this.state === this.STATES.COLLECTION) {
+            MenuUI.drawCollection(this.ctx, this.canvas.width, this.canvas.height, this.saveData);
+        } else if (this.state === this.STATES.SETTINGS) {
+            MenuUI.drawSettings(this.ctx, this.canvas.width, this.canvas.height, this.audio.masterVolume);
+        } else if (this.state === this.STATES.GAMEOVER) {
+            this.ctx.fillStyle = 'rgba(0,0,0,0.72)';
+            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+            const rx = this.canvas.width / 2 - 130;
+            const ry = 180;
+            this.ctx.fillStyle = '#0a0f18';
+            this.ctx.strokeStyle = '#1e293b';
+            this.ctx.lineWidth = 3;
+            this.ctx.beginPath();
+            this.ctx.roundRect(rx, ry, 260, 200, 12);
+            this.ctx.fill();
+            this.ctx.stroke();
+
+            this.ctx.fillStyle = '#ef4444';
+            this.ctx.font = 'bold 20px sans-serif';
+            this.ctx.textAlign = 'center';
+            this.ctx.fillText('CRASH SYSTEM', this.canvas.width / 2, 220);
+
+            this.ctx.fillStyle = '#FFF';
+            this.ctx.font = '15px sans-serif';
+            this.ctx.fillText(`SCORE : ${this.score}`, this.canvas.width / 2, 265);
+            this.ctx.fillStyle = '#00ffff';
+            this.ctx.fillText(`💎 RECOLTE : ${this.saveData.coins}`, this.canvas.width / 2, 295);
+
+            MenuUI.drawButton(this.ctx, this.canvas.width / 2, 430, 180, 42, 'REVOLER', '#ef4444');
+            MenuUI.drawButton(this.ctx, this.canvas.width / 2, 485, 180, 42, 'MENU PRINCIPAL', '#374151');
+        } else if (this.state === this.STATES.PAUSED) {
+            this.ctx.fillStyle = 'rgba(0,0,0,0.5)';
+            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+            this.ctx.fillStyle = '#FFF';
+            this.ctx.font = 'bold 24px sans-serif';
+            this.ctx.textAlign = 'center';
+            this.ctx.fillText('PAUSE', this.canvas.width / 2, this.canvas.height / 2 - 20);
+            this.ctx.font = '13px sans-serif';
+            this.ctx.fillText('Appuyez n\'importe où pour repartir', this.canvas.width / 2, this.canvas.height / 2 + 10);
+        }
+
+        if (this.notificationTimer > 0) {
+            this.ctx.save();
+            this.ctx.fillStyle = 'rgba(0, 255, 255, 0.9)';
+            this.ctx.font = 'bold 12px sans-serif';
+            this.ctx.textAlign = 'center';
+            this.ctx.fillText(this.notificationText, this.canvas.width / 2, 90);
+            this.ctx.restore();
+        }
+
+        this.ctx.restore(); // Fin secousse
+
+        // Flash blanc de mort (Hors de la secousse pour rester net)
+        this.fx.drawScreenFlash(this.ctx, this.canvas.width, this.canvas.height);
+    }
+
+    drawGround(gColor, nColor) {
+        const gy = this.canvas.height - CONFIG.GROUND_HEIGHT;
+        this.ctx.save();
+        this.ctx.fillStyle = gColor;
+        this.ctx.fillRect(0, gy, this.canvas.width, CONFIG.GROUND_HEIGHT);
+        this.ctx.fillStyle = nColor;
+        this.ctx.fillRect(0, gy, this.canvas.width, 6);
+
+        this.ctx.fillStyle = '#030508';
+        let step = 15;
+        for (let x = this.groundOffset; x < this.canvas.width + step; x += step) {
+            this.ctx.beginPath();
+            this.ctx.moveTo(x, gy + 6);
+            this.ctx.lineTo(x + 6, gy);
+            this.ctx.lineTo(x + 9, gy);
+            this.ctx.lineTo(x + 3, gy + 6);
+            this.ctx.closePath();
+            this.ctx.fill();
+        }
+        this.ctx.restore();
+    }
+
+    setupEventListeners() {
+        const triggerAction = (clientX, clientY) => {
+            const rect = this.canvas.getBoundingClientRect();
+            const x = (clientX - rect.left) * (this.canvas.width / rect.width);
+            const y = (clientY - rect.top) * (this.canvas.height / rect.height);
+
+            this.audio.init();
+            this.audio.startMusic();
+
+            if (this.state === this.STATES.START) {
+                if (x > this.canvas.width / 2 - 100 && x < this.canvas.width / 2 + 100) {
+                    if (y > 340 - 22 && y < 340 + 22) {
+                        this.reset();
+                    } else if (y > 405 - 22 && y < 405 + 22) {
+                        this.state = this.STATES.SHOP;
+                    } else if (y > 470 - 22 && y < 470 + 22) {
+                        this.state = this.STATES.COLLECTION;
+                    } else if (y > 535 - 22 && y < 535 + 22) {
+                        this.state = this.STATES.SETTINGS;
+                    }
+                }
+            } else if (this.state === this.STATES.PLAYING) {
+                if (x > this.canvas.width / 2 - 25 && x < this.canvas.width / 2 + 25 && y > 22 && y < 52) {
+                    this.state = this.STATES.PAUSED;
+                } else {
+                    this.player.jump(this.particles);
+                    this.audio.playJump();
+                }
+            } else if (this.state === this.STATES.PAUSED) {
+                this.state = this.STATES.PLAYING;
+            } else if (this.state === this.STATES.GAMEOVER) {
+                if (x > this.canvas.width / 2 - 90 && x < this.canvas.width / 2 + 90) {
+                    if (y > 430 - 21 && y < 430 + 21) {
+                        this.reset();
+                    } else if (y > 485 - 21 && y < 485 + 21) {
+                        this.state = this.STATES.START;
+                    }
+                }
+            } else if (this.state === this.STATES.SHOP) {
+                if (x > this.canvas.width / 2 - 100 && x < this.canvas.width / 2 + 100 && y > 600 - 22 && y < 600 + 22) {
+                    this.state = this.STATES.START;
+                    return;
+                }
+
+                let yOffset = 180;
+                Object.keys(SKINS).forEach(key => {
+                    const skin = SKINS[key];
+                    const isUnlocked = this.saveData.unlockedSkins.includes(key);
+                    const btnX = this.canvas.width - 95;
+
+                    if (x > btnX - 42 && x < btnX + 42 && y > yOffset - 15 && y < yOffset + 15) {
+                        if (!isUnlocked && this.saveData.highScore >= skin.unlockScore && this.saveData.coins >= skin.price) {
+                            this.saveData.coins -= skin.price;
+                            this.saveData.unlockedSkins.push(key);
+                            SaveManager.save(this.saveData);
+                            this.audio.playCoin();
+                            this.vibrate(80);
+                            this.triggerNotification(`${skin.name} DEBLOQUÉ !`);
+                        }
+                    }
+                    yOffset += 85;
+                });
+            } else if (this.state === this.STATES.COLLECTION) {
+                if (x > this.canvas.width / 2 - 100 && x < this.canvas.width / 2 + 100 && y > 600 - 22 && y < 600 + 22) {
+                    this.state = this.STATES.START;
+                    return;
+                }
+
+                let yOffset = 180;
+                Object.keys(SKINS).forEach(key => {
+                    const isUnlocked = this.saveData.unlockedSkins.includes(key);
+                    const btnX = this.canvas.width - 95;
+
+                    if (x > btnX - 42 && x < btnX + 42 && y > yOffset - 15 && y < yOffset + 15) {
+                        if (isUnlocked) {
+                            this.saveData.activeSkin = key;
+                            this.player.activeSkin = key;
+                            SaveManager.save(this.saveData);
+                            this.audio.playCoin();
+                            this.vibrate(50);
+                        }
+                    }
+                    yOffset += 85;
+                });
+            } else if (this.state === this.STATES.SETTINGS) {
+                if (x > this.canvas.width / 2 - 100 && x < this.canvas.width / 2 + 100) {
+                    if (y > 290 - 20 && y < 290 + 20) {
+                        this.audio.masterVolume = Math.min(1.0, this.audio.masterVolume + 0.1);
+                        this.audio.playCoin();
+                    } else if (y > 350 - 20 && y < 350 + 20) {
+                        this.audio.masterVolume = Math.max(0.0, this.audio.masterVolume - 0.1);
+                        this.audio.playCoin();
+                    } else if (y > 580 - 22 && y < 580 + 22) {
+                        this.state = this.STATES.START;
+                    }
+                }
+            }
+        };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                e.preventDefault();
+                this.audio.init();
+                this.audio.startMusic();
+                
+                if (this.state === this.STATES.PLAYING) {
+                    this.player.jump(this.particles);
+                    this.audio.playJump();
+                } else if (this.state === this.STATES.START) {
+                    this.reset();
+                } else if (this.state === this.STATES.PAUSED) {
+                    this.state = this.STATES.PLAYING;
+                }
+            }
+        });
+
+        this.canvas.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            triggerAction(e.clientX, e.clientY);
+        });
+
+        this.canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            triggerAction(touch.clientX, touch.clientY);
+        }, { passive: false });
+    }
+}
+
+// ==========================================
+// 11. BOOT ENGINE
+// ==========================================
+const game = new Engine();
+game.start();
+</script>
+
+</body>
+</html>
